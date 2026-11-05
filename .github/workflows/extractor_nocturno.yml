@@ -1,0 +1,46 @@
+name: Extractor Nocturno iConstruye -> Google Drive
+
+on:
+  schedule:
+    # 22:00 hrs Chile Continental (UTC-3 estándar)
+    # Ejecuta de Domingo a Jueves a las 01:00 UTC (equivale a 22:00 hrs de Chile)
+    - cron: '0 1 * * 1-5'
+  workflow_dispatch: # Permite disparar la extracción manualmente desde GitHub con un botón
+
+jobs:
+  extraccion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 1. Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar entorno Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 3. Instalar dependencias
+        run: npm install
+
+      - name: 4. Instalar Chromium para Playwright
+        run: npx playwright install chromium --with-deps
+
+      - name: 5. Ejecutar Bot Extractor
+        env:
+          ICONSTRUYE_USER: ${{ secrets.ICONSTRUYE_USER }}
+          ICONSTRUYE_ORG: ${{ secrets.ICONSTRUYE_ORG }}
+          ICONSTRUYE_PASS: ${{ secrets.ICONSTRUYE_PASS }}
+          GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
+          WEBHOOK_SECRET_TOKEN: ${{ secrets.WEBHOOK_SECRET_TOKEN }}
+          HEADLESS: 'true'
+        run: node src/bot.js
+
+      - name: 6. Subir evidencia en caso de error (Screenshot)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencia-error-extractor
+          path: downloads/*.png
+          retention-days: 7

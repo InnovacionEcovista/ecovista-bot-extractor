@@ -1,0 +1,7 @@
+node_modules/
+downloads/
+*.xlsx
+.env
+credentials.json
+.playwright/
+

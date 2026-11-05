@@ -1,0 +1,17 @@
+{
+  "name": "iconstruye-bot-extractor",
+  "version": "1.0.0",
+  "description": "Bot automatizado para descarga desatendida de facturas desde iConstruye y carga a Google Drive",
+  "main": "src/bot.js",
+  "scripts": {
+    "start": "node src/bot.js",
+    "dev": "node src/bot.js --debug",
+    "inspect": "npx playwright codegen https://cl.iconstruye.com/loginsso.aspx"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "googleapis": "^144.0.0",
+    "playwright": "^1.49.0"
+  }
+}
+
