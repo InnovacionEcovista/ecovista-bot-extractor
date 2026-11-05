@@ -166,14 +166,14 @@ async function ejecutarExtraccion() {
     log(`Opciones detectadas en Centro de Gestión: ${opciones.length}`);
     log(`Listado de opciones: ${JSON.stringify(opciones)}`);
 
-    // Buscar la opción que contenga "TODOS" (case-insensitive) o index 0
+    // Buscar la opción que contenga "TODOS" (case-insensitive)
     let opcionTodos = opciones.find(opt => /todos/i.test(opt.trim()));
     if (opcionTodos) {
       log(`Seleccionando opción: "${opcionTodos.trim()}"`);
       await selectCentro.selectOption({ label: opcionTodos.trim() });
     } else {
-      log('No se detectó opción explícita con la palabra "Todos". Seleccionando primera opción (index 0)...');
-      await selectCentro.selectOption({ index: 0 });
+      // P0.5 Hardening: Nunca adivinar un centro individual si desapareció "Todos"
+      throw new Error(`No se encontró la opción "Todos los Centros de Gestión" en el combobox de iConstruye. Opciones disponibles: ${JSON.stringify(opciones)}`);
     }
 
     // En ASP.NET algunos dropdowns disparan PostBack automático al cambiar
@@ -252,8 +252,9 @@ async function ejecutarExtraccion() {
       const driveResult = await subirArchivoADrive(rutaDestino);
       log(` Archivo disponible en Google Drive: ${driveResult.fileName} (ID: ${driveResult.fileId})`);
     } catch (errDrive) {
-      log(`⚠️ Aviso Drive: No se pudo subir a Google Drive (${errDrive.message}).`);
-      log('   El archivo permanece guardado localmente en la carpeta downloads.');
+      // P0.1 Hardening: Si no se subió a Drive, el bot DEBE fallar explícitamente para no reportar falso éxito
+      log(`❌ ERROR CRÍTICO DRIVE: No se pudo subir el archivo al Webhook (${errDrive.message}).`);
+      throw new Error(`Fallo en la transferencia a Google Drive: ${errDrive.message}`);
     }
 
     return rutaDestino;
