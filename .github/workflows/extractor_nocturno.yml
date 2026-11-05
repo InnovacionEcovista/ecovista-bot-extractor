@@ -2,15 +2,16 @@ name: Extractor Nocturno iConstruye -> Google Drive
 
 on:
   schedule:
-    # 22:00 hrs Chile Continental (UTC-3 estándar)
-    # Ejecuta de Domingo a Jueves a las 01:00 UTC (equivale a 22:00 hrs de Chile)
+    # 1. Extracción Principal Nocturna: 22:00 hrs Chile (01:00 UTC Lunes a Viernes)
     - cron: '0 1 * * 1-5'
+    # 2. Extracción de Rescate Matutina: 07:00 hrs Chile (10:00 UTC Lunes a Viernes)
+    - cron: '0 10 * * 1-5'
   workflow_dispatch: # Permite disparar la extracción manualmente desde GitHub con un botón
 
 jobs:
   extraccion:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: 1. Descargar repositorio
@@ -20,9 +21,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
 
-      - name: 3. Instalar dependencias
-        run: npm install
+      - name: 3. Instalar dependencias limpias (npm ci)
+        run: npm ci
 
       - name: 4. Instalar Chromium para Playwright
         run: npx playwright install chromium --with-deps

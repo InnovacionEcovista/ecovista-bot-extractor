@@ -240,6 +240,11 @@ async function ejecutarExtraccion() {
     await download.saveAs(rutaDestino);
 
     const stats = fs.statSync(rutaDestino);
+    // P1.3 Validación de integridad: un archivo menor a 10 KB indica descarga truncada o página de error HTML
+    if (stats.size < 10000) {
+      throw new Error(`El archivo descargado está corrupto o incompleto (${(stats.size / 1024).toFixed(2)} KB). Tamaño mínimo esperado: 10 KB.`);
+    }
+
     log(` Descarga completada exitosamente.`);
     log(`   Ubicación: ${rutaDestino}`);
     log(`   Tamaño: ${(stats.size / 1024).toFixed(2)} KB`);
@@ -272,18 +277,45 @@ async function ejecutarExtraccion() {
   }
 }
 
+/**
+ * P1.1 Orquestador con Micro-Reintentos y Backoff
+ * Si iConstruye o la red fallan momentáneamente, reintenta hasta 3 veces.
+ */
+async function ejecutarConReintentos(maxIntentos = 3, esperaSegundos = 120) {
+  for (let intento = 1; intento <= maxIntentos; intento++) {
+    try {
+      if (intento > 1) {
+        log(`====================================================`);
+        log(`Iniciando REINTENTO ${intento} de ${maxIntentos}...`);
+        log(`====================================================`);
+      }
+      const ruta = await ejecutarExtraccion();
+      return ruta;
+    } catch (error) {
+      log(`⚠️ Intento ${intento} falló: ${error.message}`);
+      if (intento < maxIntentos) {
+        log(`Pausa de resiliencia: esperando ${esperaSegundos} segundos antes del reintento...`);
+        await new Promise(resolve => setTimeout(resolve, esperaSegundos * 1000));
+      } else {
+        log(`❌ Se agotaron los ${maxIntentos} intentos programados.`);
+        throw error;
+      }
+    }
+  }
+}
+
 // Ejecución directa desde CLI
 if (require.main === module) {
-  ejecutarExtraccion()
+  ejecutarConReintentos()
     .then((ruta) => {
       console.log(`\n Extracción finalizada con éxito: ${ruta}`);
       process.exit(0);
     })
     .catch((err) => {
-      console.error('\n Falló el bot extractor:', err.message);
+      console.error('\n Falló el bot extractor tras reintentos:', err.message);
       process.exit(1);
     });
 }
 
-module.exports = { ejecutarExtraccion };
+module.exports = { ejecutarExtraccion, ejecutarConReintentos };
 
