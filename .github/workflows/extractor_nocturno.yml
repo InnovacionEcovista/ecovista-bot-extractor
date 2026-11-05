@@ -44,3 +44,4 @@ jobs:
           name: evidencia-error-extractor
           path: downloads/*.png
           retention-days: 7
+

@@ -23,3 +23,4 @@ Bot automatizado desatendido con Playwright para la extracción diaria de factur
 - `ICONSTRUYE_PASS`: Contraseña de iConstruye.
 - `GAS_WEBAPP_URL`: URL del endpoint Webhook de Google Apps Script (`/exec`).
 - `WEBHOOK_SECRET_TOKEN`: Token de seguridad compartido con Apps Script.
+
