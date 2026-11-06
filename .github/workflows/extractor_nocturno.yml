@@ -2,12 +2,12 @@ name: Extractor Nocturno iConstruye -> Google Drive
 
 on:
   schedule:
-    # 1. Extracción Principal Nocturna: 22:00 hrs Chile (01:00 UTC Lunes a Viernes)
-    - cron: '0 1 * * 1-5'
-    # 2. Extracción de Rescate Matutina: 07:00 hrs Chile (10:00 UTC Lunes a Viernes)
-    - cron: '0 10 * * 1-5'
-  workflow_dispatch: # Permite disparar la extracción manualmente desde GitHub con un botón
-
+    # 1. Extracción Principal Nocturna: 22:17 hrs Chile (01:17 UTC)
+    - cron: '17 1 * * 1-5'
+    # 2. Extracción de Rescate Matutina: 07:23 hrs Chile (10:23 UTC)
+    - cron: '23 10 * * 1-5'
+  workflow_dispatch: # Permite disparar la extracción manualmente desde GitHub
+  
 jobs:
   extraccion:
     runs-on: ubuntu-latest
