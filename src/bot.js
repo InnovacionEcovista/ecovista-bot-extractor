@@ -66,6 +66,12 @@ async function ejecutarExtraccion() {
   const page = await context.newPage();
   page.setDefaultTimeout(CONFIG.timeout);
 
+  // Registrar y aceptar cualquier alerta JavaScript que dispare iConstruye
+  page.on('dialog', async (dialog) => {
+    log(`⚠️ Diálogo de iConstruye (${dialog.type()}): "${dialog.message()}"`);
+    await dialog.accept().catch(() => {});
+  });
+
   try {
     // ------------------------------------------------------------
     // 1. LOGIN SSO
@@ -188,11 +194,22 @@ async function ejecutarExtraccion() {
     // ------------------------------------------------------------
     log('Paso 4/5: Presionando botón "Buscar"...');
     const botonBuscar = scope.locator('input[value="Buscar"], button:has-text("Buscar")').first();
-    await botonBuscar.click();
 
-    log('Esperando respuesta de iConstruye (puede tomar unos segundos por el volumen de datos)...');
-    await page.waitForTimeout(3000);
-    await page.waitForLoadState('networkidle');
+    // Esperar explícitamente la respuesta POST del servidor al presionar Buscar
+    await Promise.all([
+      page.waitForResponse(
+        res => res.url().toLowerCase().includes('iconstruye') && res.request().method() === 'POST',
+        { timeout: 60000 }
+      ).catch(() => null),
+      botonBuscar.click()
+    ]);
+
+    log('Esperando renderizado completo de resultados en el frame...');
+    if (typeof scope.waitForLoadState === 'function') {
+      await scope.waitForLoadState('networkidle').catch(() => {});
+    }
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1500);
 
     // ------------------------------------------------------------
     // 5. DESCARGAR REPORTE EXCEL
@@ -200,14 +217,16 @@ async function ejecutarExtraccion() {
     log('Paso 5/5: Localizando botón "Excel" y capturando descarga...');
 
     // Hacer scroll hacia el final del frame para asegurar que se rendericen todos los elementos del pie
-    await scope.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(2000);
+    if (typeof scope.evaluate === 'function') {
+      await scope.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForTimeout(1000);
+    }
 
     // Buscar el botón Excel con múltiples variantes de selector
     const selectorExcel = 'input[value*="Excel" i], button:has-text("Excel"), a:has-text("Excel"), [id*="btnExcel" i], [name*="btnExcel" i]';
     
     // Contar cuántos coinciden en el frame
-    const coincidencias = await scope.locator(selectorExcel).count();
+    let coincidencias = await scope.locator(selectorExcel).count();
     log(`Elementos coincidentes con selector Excel en el frame: ${coincidencias}`);
 
     if (coincidencias === 0) {
@@ -218,22 +237,32 @@ async function ejecutarExtraccion() {
         if (c > 0) {
           log(`¡Botón Excel encontrado en el frame: ${f.name() || f.url()}! (${c} elemento/s)`);
           scope = f;
+          coincidencias = c;
           break;
         }
       }
     }
 
-    const botonExcel = scope.locator(selectorExcel).first();
-    // Esperar a que esté en el DOM (attached), no necesariamente visible en el viewport
-    await botonExcel.waitFor({ state: 'attached', timeout: 30000 });
-    log('Botón Excel localizado en el DOM. Haciendo scroll into view...');
+    // Seleccionar explícitamente el botón visible (evita hacer clic en botones de pestañas ocultas)
+    const candidatos = scope.locator(selectorExcel);
+    let botonExcel = candidatos.first();
+    for (let i = 0; i < coincidencias; i++) {
+      const candidato = candidatos.nth(i);
+      if (await candidato.isVisible().catch(() => false)) {
+        botonExcel = candidato;
+        log(`Botón Excel visible seleccionado (índice ${i} de ${coincidencias}).`);
+        break;
+      }
+    }
+
+    await botonExcel.waitFor({ state: 'visible', timeout: 30000 });
     await botonExcel.scrollIntoViewIfNeeded();
 
     // Escuchar el evento de descarga nativa del navegador
     log('Haciendo clic en Excel y esperando descarga...');
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 90000 }), // Hasta 90s para generar el Excel
-      botonExcel.click({ force: true }) // force: true asegura el clic incluso si hay algún overlay transparente
+      botonExcel.click()
     ]);
 
     const nombreOriginal = download.suggestedFilename();
