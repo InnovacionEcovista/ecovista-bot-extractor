@@ -1,13 +1,20 @@
 name: Extractor Nocturno iConstruye -> Google Drive
 
 on:
-  schedule:
-    # 1. Extracción Principal Nocturna: 22:17 hrs Chile (01:17 UTC)
-    - cron: '17 1 * * 1-5'
-    # 2. Extracción de Rescate Matutina: 07:23 hrs Chile (10:23 UTC)
-    - cron: '23 10 * * 1-5'
-  workflow_dispatch: # Permite disparar la extracción manualmente desde GitHub
-  
+  # Nota: La programación por cron ahora se orquesta desde Google Apps Script
+  # (GitHubTriggerService.gs) llamando a workflow_dispatch por API, evitando así
+  # los retrasos de 4-7 horas de la cola "on: schedule" de GitHub Actions.
+  workflow_dispatch:
+    inputs:
+      origen:
+        description: 'Origen del disparo (manual, apps_script_nocturno, apps_script_rescate)'
+        required: false
+        default: 'manual'
+
+concurrency:
+  group: extractor-iconstruye
+  cancel-in-progress: false
+
 jobs:
   extraccion:
     runs-on: ubuntu-latest
@@ -38,7 +45,9 @@ jobs:
           GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
           WEBHOOK_SECRET_TOKEN: ${{ secrets.WEBHOOK_SECRET_TOKEN }}
           HEADLESS: 'true'
-        run: node src/bot.js
+        run: |
+          echo "Origen del disparo: ${{ github.event.inputs.origen || 'manual' }}"
+          node src/bot.js
 
       - name: 6. Subir evidencia en caso de error (Screenshot)
         if: failure()
@@ -48,3 +57,27 @@ jobs:
           path: downloads/*.png
           retention-days: 7
 
+      - name: 7. Notificar fallo inmediato vía Webhook a Apps Script
+        if: failure()
+        env:
+          GAS_WEBAPP_URL: ${{ secrets.GAS_WEBAPP_URL }}
+          WEBHOOK_SECRET_TOKEN: ${{ secrets.WEBHOOK_SECRET_TOKEN }}
+          ORIGEN_DISPARO: ${{ github.event.inputs.origen || 'manual' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node -e '
+            const payload = {
+              token: process.env.WEBHOOK_SECRET_TOKEN,
+              tipo: "error_bot",
+              origen: process.env.ORIGEN_DISPARO,
+              runUrl: process.env.RUN_URL,
+              mensaje: "El bot extractor en GitHub Actions falló tras agotar los reintentos automáticos."
+            };
+            fetch(process.env.GAS_WEBAPP_URL, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+              redirect: "follow"
+            }).then(r => console.log("Alerta enviada a Apps Script, HTTP", r.status))
+              .catch(err => console.error("No se pudo enviar alerta al Webhook:", err.message));
+          '

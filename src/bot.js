@@ -31,7 +31,10 @@ const CONFIG = {
 };
 
 function log(mensaje) {
-  const ahora = new Date().toLocaleTimeString('es-CL', { hour12: false });
+  const ahora = new Date().toLocaleTimeString('es-CL', {
+    hour12: false,
+    timeZone: 'America/Santiago'
+  });
   console.log(`[${ahora}] [Bot iConstruye] ${mensaje}`);
 }
 
