@@ -38,6 +38,168 @@ function log(mensaje) {
   console.log(`[${ahora}] [Bot iConstruye] ${mensaje}`);
 }
 
+/**
+ * Formatea una fecha a dd-mm-yyyy en zona horaria de Chile (para filtro iHub).
+ */
+function formatearFechaChile_(fecha) {
+  const partes = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  }).formatToParts(fecha);
+  const d = partes.find(p => p.type === 'day').value;
+  const m = partes.find(p => p.type === 'month').value;
+  const y = partes.find(p => p.type === 'year').value;
+  return `${d}-${m}-${y}`;
+}
+
+/**
+ * Genera timestamp seguro para nombres de archivo en zona horaria de Chile (dd-mm-yyyy_HH_MM_SS).
+ */
+function formatearTimestampArchivoChile_(fecha) {
+  const partes = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).formatToParts(fecha);
+  const get = t => partes.find(p => p.type === t).value;
+  return `${get('day')}-${get('month')}-${get('year')} ${get('hour')}_${get('minute')}_${get('second')}`;
+}
+
+/**
+ * Paso 7 (Camino 2 - Híbrido): Dentro de la misma sesión SSO, navega a
+ * "Facturación Electrónica -> Consultar Documentos Recibidos" (iHub),
+ * amplía el rango de Fecha Emisión a 1 mes (con fallback automático a 10 días),
+ * descarga Documentos.xlsx, lo renombra a iHub_Documentos_*.xlsx y lo sube a Drive.
+ *
+ * Es tolerante a fallos: si iHub falla, registra advertencia y screenshot sin abortar
+ * el reporte principal de Control de Documentos que ya fue subido a Drive.
+ */
+async function descargarYSubirDocumentosIhub(page) {
+  log('----------------------------------------------------');
+  log('Paso 7 (iHub / ARM): Iniciando extracción de Documentos Recibidos...');
+
+  // Asegurar que la barra de navegación principal esté visible
+  const tabFE = page.locator('text=Facturación Electrónica').first();
+  if (!(await tabFE.isVisible().catch(() => false))) {
+    log('Barra principal no visible; regresando a escritorio iConstruye...');
+    await page.goto('https://cl.iconstruye.com/includes/default.aspx', { waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle').catch(() => {});
+  }
+
+  await tabFE.waitFor({ state: 'visible', timeout: 20000 });
+  await tabFE.hover();
+  await page.waitForTimeout(500);
+
+  const menuRecibidos = page.locator('text=Consultar Documentos Recibidos').first();
+  await menuRecibidos.waitFor({ state: 'visible', timeout: 15000 });
+  await menuRecibidos.click();
+
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await page.waitForTimeout(2500);
+
+  // Detectar iframe de iHub (usualmente frame[name="detalle"] con apps.iconstruye.com/ichub/recepcion.aspx)
+  let scope = page;
+  let encontrado = false;
+  for (let intento = 0; intento < 20; intento++) {
+    for (const frame of page.frames()) {
+      try {
+        const tieneLimpiar = await frame.locator('text=Limpiar filtros').count();
+        const tieneFecha = await frame.locator('#range-desde').count();
+        if (tieneLimpiar > 0 || tieneFecha > 0) {
+          log(`Formulario iHub detectado en frame: ${frame.name() || frame.url()}`);
+          scope = frame;
+          encontrado = true;
+          break;
+        }
+      } catch (_) {}
+    }
+    if (encontrado) break;
+    await page.waitForTimeout(1000);
+  }
+
+  if (!encontrado) {
+    throw new Error('No se pudo detectar el formulario de Consultar Documentos Recibidos (iHub).');
+  }
+
+  // Cambiar Fecha emisión Desde a 1 mes atrás (fallback automático a 10 días por defecto si falla)
+  const hoy = new Date();
+  const haceUnMes = new Date(hoy);
+  haceUnMes.setMonth(haceUnMes.getMonth() - 1);
+  const fechaDesdeStr = formatearFechaChile_(haceUnMes);
+
+  let fechaModificada = false;
+  try {
+    const inputDesde = scope.locator('#range-desde').first();
+    if (await inputDesde.isVisible().catch(() => false)) {
+      await inputDesde.evaluate((el, val) => {
+        el.removeAttribute('readonly');
+        el.value = val;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new Event('blur', { bubbles: true }));
+      }, fechaDesdeStr);
+      await page.waitForTimeout(400);
+
+      const valorFinal = (await inputDesde.inputValue()).trim();
+      if (valorFinal === fechaDesdeStr) {
+        fechaModificada = true;
+        log(`Fecha emisión Desde actualizada a 1 mes atrás: ${fechaDesdeStr}`);
+      } else {
+        log(`⚠️ #range-desde quedó con valor "${valorFinal}" en vez de "${fechaDesdeStr}". Se usará rango actual.`);
+      }
+    }
+  } catch (errFecha) {
+    log(`⚠️ No se pudo ajustar fecha en iHub (${errFecha.message}). Continuando con rango por defecto (10 días).`);
+  }
+
+  // Presionar botón Buscar (#buscar)
+  log(`Ejecutando búsqueda en iHub (${fechaModificada ? 'rango 1 mes' : 'rango por defecto 10 días'})...`);
+  const btnBuscarIhub = scope.locator('#buscar, button:has-text("Buscar"), a:has-text("Buscar")').first();
+  await btnBuscarIhub.waitFor({ state: 'visible', timeout: 15000 });
+  await Promise.all([
+    page.waitForResponse(
+      res => res.status() === 200 && /ichub|recep|document|buscar/i.test(res.url()),
+      { timeout: 45000 }
+    ).catch(() => null),
+    btnBuscarIhub.click()
+  ]);
+  await page.waitForLoadState('networkidle').catch(() => {});
+  await page.waitForTimeout(2500);
+
+  // Clic en botón de descarga Excel (#btnDescargarExcel, ícono lista junto a Limpiar filtros)
+  const btnExcelIhub = scope.locator('#btnDescargarExcel, a[title*="Descargar resultados" i]').first();
+  await btnExcelIhub.waitFor({ state: 'visible', timeout: 20000 });
+
+  log('Haciendo clic en #btnDescargarExcel y esperando descarga de iHub...');
+  const [downloadIhub] = await Promise.all([
+    page.waitForEvent('download', { timeout: 90000 }),
+    btnExcelIhub.click()
+  ]);
+
+  const nombreConFecha = `iHub_Documentos_${formatearTimestampArchivoChile_(hoy)}.xlsx`;
+  const rutaDestinoIhub = path.join(CONFIG.downloadDir, nombreConFecha);
+  await downloadIhub.saveAs(rutaDestinoIhub);
+
+  const statsIhub = fs.statSync(rutaDestinoIhub);
+  if (statsIhub.size < 10000) {
+    throw new Error(`El archivo iHub descargado parece incompleto (${(statsIhub.size / 1024).toFixed(2)} KB).`);
+  }
+
+  log(`Descarga iHub completada: "${nombreConFecha}" (${(statsIhub.size / 1024).toFixed(2)} KB).`);
+
+  // Subir a la misma carpeta de Drive vía el mismo Webhook
+  const driveIhub = await subirArchivoADrive(rutaDestinoIhub);
+  log(`Archivo iHub disponible en Google Drive: ${driveIhub.fileName} (ID: ${driveIhub.fileId})`);
+  return rutaDestinoIhub;
+}
+
 async function ejecutarExtraccion() {
   log('====================================================');
   log('Iniciando proceso de extracción desatendida');
@@ -292,6 +454,24 @@ async function ejecutarExtraccion() {
       // P0.1 Hardening: Si no se subió a Drive, el bot DEBE fallar explícitamente para no reportar falso éxito
       log(`❌ ERROR CRÍTICO DRIVE: No se pudo subir el archivo al Webhook (${errDrive.message}).`);
       throw new Error(`Fallo en la transferencia a Google Drive: ${errDrive.message}`);
+    }
+
+    // ------------------------------------------------------------
+    // 7. EXTRACCIÓN COMPLEMENTARIA iHUB / ARM (CAMINO 2 - HÍBRIDO)
+    //    Tolerante a fallos: si iHub falla, Control de Documentos ya
+    //    quedó cargado en Drive y el ETL matutino opera en modo respaldo.
+    // ------------------------------------------------------------
+    if (process.env.SKIP_IHUB_DOWNLOAD !== 'true') {
+      try {
+        await descargarYSubirDocumentosIhub(page);
+      } catch (errIhub) {
+        log(`⚠️ AVISO iHub (no bloqueante): No se pudo descargar/subir Documentos.xlsx (${errIhub.message}).`);
+        const rutaScreenshotIhub = path.join(CONFIG.downloadDir, `error_ihub_${Date.now()}.png`);
+        await page.screenshot({ path: rutaScreenshotIhub, fullPage: true }).catch(() => {});
+        log(`Captura de depuración iHub guardada en: ${rutaScreenshotIhub}`);
+      }
+    } else {
+      log('Paso 7 (iHub) omitido por variable SKIP_IHUB_DOWNLOAD=true.');
     }
 
     return rutaDestino;
