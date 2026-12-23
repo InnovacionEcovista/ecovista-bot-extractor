@@ -34,6 +34,9 @@ jobs:
       - name: 3. Instalar dependencias limpias (npm ci)
         run: npm ci
 
+      - name: 3b. Ejecutar pruebas unitarias del bot
+        run: npm test
+
       - name: 4. Instalar Chromium para Playwright
         run: npx playwright install chromium --with-deps
 
@@ -49,12 +52,15 @@ jobs:
           echo "Origen del disparo: ${{ github.event.inputs.origen || 'manual' }}"
           node src/bot.js
 
-      - name: 6. Subir evidencia en caso de error (Screenshot)
-        if: failure()
+      - name: 6. Subir evidencia de error o advertencia (Screenshot y Trace)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: evidencia-error-extractor
-          path: downloads/*.png
+          path: |
+            downloads/error*.png
+            downloads/trace*.zip
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: 7. Notificar fallo inmediato vía Webhook a Apps Script

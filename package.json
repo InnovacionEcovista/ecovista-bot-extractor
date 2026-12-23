@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/bot.js",
     "dev": "node src/bot.js --debug",
+    "test": "node --test tests/*.test.js",
     "inspect": "npx playwright codegen https://cl.iconstruye.com/loginsso.aspx"
   },
   "dependencies": {
